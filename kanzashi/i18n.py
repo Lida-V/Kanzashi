@@ -87,7 +87,7 @@ EN = {
     "隠している物 %d 個": "%d objects hidden",
     # 2 detect
     "毛束を検出してワイヤーを作る": "Detect Strands and Make Wires",
-    "登録した髪すべてが対象。メッシュを切るので、写しのファイルで行ってください": "Works on all the registered hair. It cuts the mesh, so do it in a copy of your file",
+    "登録した髪すべてが対象。髪に情報を書き足すので、写しのファイルで行ってください": "Works on all the registered hair. It writes data into the hair, so do it in a copy of your file",
     "先に ① で髪を登録してください": "Register the hair in step 1 first",
     "失敗した物は曲げる仕組みを外しました。": "The bending setup was removed from the ones that failed. ",
     "髪 %d 個、ワイヤー %d 本": "%d hair meshes, %d wires",
@@ -207,7 +207,7 @@ EN = {
     "曲げた形が作り直されて消えます": "your repainting and bending are lost",
     "検出をやり直す（確認が出ます）": "Detect again (asks to confirm)",
     "毛束を検出（1 本ごとに色が付く）": "Detect strands (one colour each)",
-    "写しのファイルで行う（メッシュを切ります）": "Work in a copy (the mesh is cut)",
+    "写しのファイルで行う（髪に情報を書き足します）": "Work in a copy (data is added to the hair)",
     "③ 色の違う所を直す": "3  Fix wrong colours",
     "スポイト": "Eyedropper",
     "ブラシ": "Brush",

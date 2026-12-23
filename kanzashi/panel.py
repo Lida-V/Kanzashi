@@ -126,7 +126,7 @@ class KANZASHI_PT_main(bpy.types.Panel):
             box.operator("kanzashi.detect", text=T("検出をやり直す（確認が出ます）"))
         else:
             box.operator("kanzashi.detect", text=T("毛束を検出（1 本ごとに色が付く）"))
-        box.label(text=T("写しのファイルで行う（メッシュを切ります）"))
+        box.label(text=T("写しのファイルで行う（髪に情報を書き足します）"))
 
         box = lay.box()
         box.label(text=T("③ 色の違う所を直す"), icon="BRUSH_DATA")

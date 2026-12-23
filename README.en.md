@@ -133,7 +133,7 @@ The panel changes at once. A few texts that Blender reads only when the add-on i
 
 Within the making of a character, do this **after the head and the hair are split into separate parts and before the textures are redone** (a texture made for the old UV cannot be used as it is once the strand UV exists).
 
-**Always work in a copy of your model file.** The detection cuts the mesh along the strand borders (the vertex count grows).
+**Always work in a copy of your model file.** The detection writes strand numbers, colours and the data for bending into the hair mesh (its shape and vertex count stay the same).
 
 1. Press "Auto register" in step 1. Remove wrong entries with the X.
 2. Press "Detect strands" in step 2. The hair is shown in one colour per strand.
@@ -257,6 +257,7 @@ blender -b model_kanzashi.blend --python kanzashi_preview.py -- --out-dir previe
 ## Known limits
 
 - Tested with Blender 5.3 only.
+- Where there is neither a groove nor a gap between two locks, only the flow of the hair is left to go by, and the border may not be where you see it. Repaint there.
 - With flat sheet-like bangs, thin faces, or shapes that do not unfold well, the detection gets coarse or the UV gets many islands.
 - The wire of a branch does not follow the wire of its parent.
 - Repaint before you bend. Repainting after bending moves faces to the wrong place.

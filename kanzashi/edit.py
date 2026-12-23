@@ -5,7 +5,7 @@ hiding strands, new wires, and writing the bent shape into the mesh."""
 
 import numpy as np
 
-from .tree import PAL, smooth_line
+from .tree import PAL
 
 
 def face_strands(me):
@@ -275,6 +275,7 @@ def fit_wire(hair, wires_obj, k, strand=None):
     """Lays wire k through the middle of its faces, from the crown side to the tip side, and ties their vertices
     to it where it now lies."""
     from . import strands as S
+    from . import tree as TR
 
     R = S.R
     me = hair.data
@@ -290,23 +291,23 @@ def fit_wire(hair, wires_obj, k, strand=None):
     _P, _T, _inv, world = R.gather(hair)
     d = R._get(me, "lw_d")[vs]
     p = world[vs]
+    dist = np.zeros(len(world))
+    dist[vs] = d
+    polys = [lvi[q.loop_start : q.loop_start + q.loop_total] for q in me.polygons if strand[q.index] == k]
     step = 0.01
-    b = np.floor((d - d.min()) / step).astype(np.int64)
-    cen = []
-    rad = []
-    for s in range(int(b.max()) + 1):
-        m = b == s
-        if m.any():
-            c = p[m].mean(axis=0)
-            cen.append(c)
-            rad.append(max(float(np.linalg.norm(p[m] - c, axis=1).max()), 0.003))
+    line = TR.middle_line(world, dist, polys, step)
+    if len(line) < 3:  # a short strand: finer levels
+        step = max(float(np.ptp(d)) / 8, 0.001)
+        line = TR.middle_line(world, dist, polys, step)
+    cen = [c for _j, c, _g in line]
+    rad = [max(g / (2 * np.pi), 0.003) for _j, _c, g in line]
     if len(cen) < 2:  # painted across, not along: a short line along its longest side
         c = p.mean(axis=0)
         sv = np.linalg.svd(p - c, full_matrices=False)
         ax = sv[2][0] * max(float(sv[1][0]) / max(len(p), 1) ** 0.5, 0.005)
         cen = [c - ax, c + ax]
         rad = [0.005, 0.005]
-    line = smooth_line(np.array(cen))
+    line = TR.smooth_line(np.array(cen))
     rr = np.interp(np.linspace(0, 1, len(line)), np.linspace(0, 1, len(rad)), rad)
     if len(line) >= 3:
         line, rr = R.simplify(line, rr, tolerance=0.004)[:2]

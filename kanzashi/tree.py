@@ -174,7 +174,83 @@ def level_graph(P, T, D, h=0.01):
     return rings, patches, pv
 
 
-def ring_tree(P, rings, patches, pv, h=0.01, cap_len=0.40, min_leaf=0.03, sheet_share=0.7, sheet_flat=0.35):
+def _bend(a, b):
+    """Angle in degrees between two directions (0 when one of them has no length)."""
+    n = float(np.linalg.norm(a) * np.linalg.norm(b))
+    return float(np.degrees(np.arccos(np.clip(float(a @ b) / n, -1.0, 1.0)))) if n > 1e-12 else 0.0
+
+
+def is_jump(before, after, girth, h):
+    """Does the centre line hop to another tube between `before` (centres up to here) and `after` (centres from
+    here on)? Rings lie h apart along the surface, so their centres cannot be much farther apart than that. A
+    small step to the side is a branch leaving a thick tube; a step that is longer than the tube is wide, or after
+    which the line runs another way, is a neighbour that only touches this tube."""
+    gap = after[0] - before[-1]
+    d = float(np.linalg.norm(gap))
+    if d <= 2.2 * h:
+        return False
+    if d > max(4.5 * h, 0.5 * girth):
+        return True
+    come = before[-1] - before[max(len(before) - 4, 0)]
+    go = after[min(3, len(after) - 1)] - after[0]
+    return _bend(come, go) > 60.0 or _bend(come, gap) > 100.0
+
+
+def split_jumps(P, D, rings, patches, segs, seg_of_v, h):
+    """Cuts every segment where its centre line hops to another tube (the part beyond becomes a segment of its
+    own) and marks children that begin with such a hop (child["jump"]). Returns how many were found."""
+    found = 0
+    i = 0
+    while i < len(segs):
+        s = segs[i]
+        c = [rings[r]["centre"] for r in s["rings"]]
+        for q in range(1, len(c)):
+            if s["wide"] or not is_jump(c[:q], c[q:], rings[s["rings"][q - 1]]["length"], h):
+                continue
+            a, b = rings[s["rings"][q - 1]], rings[s["rings"][q]]
+            vs = np.array(s["verts"], dtype=np.int64)
+            far = np.zeros(len(vs), dtype=bool)
+            if len(vs):
+                far = D[vs] >= b["level"] * h
+                mid = np.nonzero(~far & (D[vs] >= a["level"] * h))[0]  # the patch where the two tubes touch
+                if len(mid):
+                    p = P[vs[mid]][:, None, :]
+                    da = np.linalg.norm(p - a["points"][None], axis=2).min(axis=1)
+                    db = np.linalg.norm(p - b["points"][None], axis=2).min(axis=1)
+                    far[mid] = db < da
+            j = len(segs)
+            segs.append(
+                dict(
+                    rings=s["rings"][q:],
+                    verts=vs[far].tolist(),
+                    parent=i,
+                    children=s["children"],
+                    wide=s["wide"],
+                    fused=s["fused"],
+                    jump=True,
+                )
+            )
+            for ch in s["children"]:
+                segs[ch]["parent"] = j
+            s.update(rings=s["rings"][:q], verts=vs[~far].tolist(), children=[j], fused=False)
+            seg_of_v[vs[far]] = j
+            found += 1
+            break
+        i += 1
+    for s in segs:
+        if s.get("dead") or s.get("jump") or s["wide"] or s["parent"] < 0 or not s["rings"]:
+            continue
+        par = segs[s["parent"]]
+        if par["wide"] or not par["rings"]:
+            continue
+        before = [rings[r]["centre"] for r in par["rings"]]
+        if is_jump(before, [rings[r]["centre"] for r in s["rings"]], rings[par["rings"][-1]]["length"], h):
+            s["jump"] = True
+            found += 1
+    return found
+
+
+def ring_tree(P, rings, patches, pv, h=0.01, cap_len=0.40, min_leaf=0.03, sheet_share=0.7, sheet_flat=0.35, D=None):
     """Tubes from the level rings, going outward from the crown.
     A segment is a run of rings with nothing joining or leaving. A ring longer than cap_len is not a tube but a
     sheet of tubes melted together (wide). A leaf shorter than min_leaf is a bump and goes back to its parent.
@@ -278,9 +354,14 @@ def ring_tree(P, rings, patches, pv, h=0.01, cap_len=0.40, min_leaf=0.03, sheet_
                 absorbed += 1
         if not hit:
             break
+    jumps = split_jumps(P, D, rings, patches, segs, seg_of_v, h) if D is not None else 0
+    order = [i for i, s in enumerate(segs) if s["parent"] < 0]  # parents before their children
+    for i in order:
+        order += segs[i]["children"]
+    order.reverse()
     for s in segs:
         s["reach"] = max([rings[r]["level"] for r in s["rings"]] or [0])
-    for i in range(len(segs) - 1, -1, -1):
+    for i in order:
         s = segs[i]
         if not s.get("dead"):
             for c in s["children"]:
@@ -310,7 +391,7 @@ def ring_tree(P, rings, patches, pv, h=0.01, cap_len=0.40, min_leaf=0.03, sheet_
             s["wide"] = True
             s["sheet"] = True
             sheets += 1
-    for i in range(len(segs) - 1, -1, -1):
+    for i in order:
         s = segs[i]
         if s.get("dead"):
             continue
@@ -322,6 +403,7 @@ def ring_tree(P, rings, patches, pv, h=0.01, cap_len=0.40, min_leaf=0.03, sheet_
             sheets=sheets,
             segments=int(sum(1 for s in segs if not s.get("dead"))),
             bumps_absorbed=absorbed,
+            jumps=jumps,
             fused_ends=int(sum(1 for s in segs if s["fused"])),
         ),
     )
@@ -329,7 +411,8 @@ def ring_tree(P, rings, patches, pv, h=0.01, cap_len=0.40, min_leaf=0.03, sheet_
 
 def wires_from_rings(rings, segs, main_root):
     """One wire per tube. The cap is every segment that is wide or has something wide beyond it. A tube that
-    leaves the cap starts a base wire. At a branch the tube keeps the wire of the child that reaches farthest.
+    leaves the cap starts a base wire. At a branch the tube keeps the wire of the child that reaches farthest;
+    a child that begins with a hop to another tube (split_jumps) never continues a wire, it starts its own.
     Returns (wire per segment, -1 in the cap; wires). wires[i]: segs, kind (base / branch / loose), parent."""
     wire_of = np.full(len(segs), -1, dtype=np.int64)
     wires = []
@@ -360,10 +443,13 @@ def wires_from_rings(rings, segs, main_root):
             ch = [c for c in segs[cur]["children"] if not segs[c].get("dead")]
             if not ch:
                 break
-            nxt = max(ch, key=lambda c: segs[c]["reach"])
+            on = [c for c in ch if not segs[c].get("jump")]
+            nxt = max(on, key=lambda c: segs[c]["reach"]) if on else -1
             for c in ch:
                 if c != nxt:
                     stack.append((c, "branch" if kind == "base" else kind, w))
+            if nxt < 0:
+                break
             cur = nxt
     for w in wires:
         c = [rings[r]["centre"] for s in w["segs"] for r in segs[s]["rings"]]
@@ -541,9 +627,8 @@ def cut_cap(me, inv, owner, labs, G, index, margin=0.12):
     return len(todo), split, ids
 
 
-def face_colours(me, ids, seed=7, name="lw_strand_col"):
-    """Per face: the label most of its labelled corners have (border vertices, -9, do not vote). Writes the face
-    attribute lw_strand and a colour per label."""
+def label_faces(me, ids):
+    """Per face: the label most of its labelled corners have (border vertices, -9, do not vote)."""
     lv = np.empty(len(me.loops), dtype=np.int32)
     me.loops.foreach_get("vertex_index", lv)
     strand = np.full(len(me.polygons), -1, dtype=np.int32)
@@ -553,6 +638,14 @@ def face_colours(me, ids, seed=7, name="lw_strand_col"):
         if len(k):
             vals, cnt = np.unique(k, return_counts=True)
             strand[p.index] = vals[int(np.argmax(cnt))]
+    return strand
+
+
+def face_colours(me, ids, seed=7, name="lw_strand_col", strand=None):
+    """Writes the face attribute lw_strand (from `strand`, or from the labels of the corners) and a colour per
+    label."""
+    if strand is None:
+        strand = label_faces(me, ids)
     at = me.attributes.get("lw_strand") or me.attributes.new("lw_strand", "INT", "FACE")
     at.data.foreach_set("value", strand)
     total = np.array([p.loop_total for p in me.polygons])
@@ -672,11 +765,74 @@ def to_srgb(c):
     return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
 
 
+def strand_sections(P, D, polys, h):
+    """Where the level lines of D cross the faces of one strand: {level: (middles of the pieces, their lengths)}.
+    Exact on the faces, so it works just as well on a coarse mesh (the mean of the vertices does not)."""
+    out = {}
+    for q in polys:
+        for i in range(1, len(q) - 1):
+            t = sorted((q[0], q[i], q[i + 1]), key=lambda v: D[v])
+            d0, d1, d2 = (float(D[v]) for v in t)
+            if not np.isfinite(d2) or d2 - d0 < 1e-12:
+                continue
+            for j in range(int(np.floor(d0 / h)) + 1, int(np.floor(d2 / h)) + 1):
+                at = j * h
+                a = P[t[0]] + (P[t[2]] - P[t[0]]) * ((at - d0) / (d2 - d0))
+                if at <= d1:
+                    b = P[t[0]] + (P[t[1]] - P[t[0]]) * ((at - d0) / max(d1 - d0, 1e-12))
+                else:
+                    b = P[t[1]] + (P[t[2]] - P[t[1]]) * ((at - d1) / max(d2 - d1, 1e-12))
+                m, w = out.setdefault(j, ([], []))
+                m.append((a + b) / 2)
+                w.append(float(np.linalg.norm(a - b)) + 1e-9)
+    return {j: (np.array(m), np.array(w)) for j, (m, w) in out.items()}
+
+
+def follow_sections(sec, start, centre, way, stop=None, reach=0.04):
+    """Middle line through the sections from level `start` (whose middle is `centre`) in one direction (way = 1
+    toward the tip, -1 toward the crown). Pieces that lie far from the line are scraps elsewhere and do not count.
+    Returns [(level, centre, girth)]."""
+    out = []
+    last = np.asarray(centre, float)
+    j = start + way
+    missed = 0
+    while missed < 4 and (stop is None or (j - stop) * way <= 0):
+        near = None
+        if j in sec:
+            m, w = sec[j]
+            near = np.linalg.norm(m - last, axis=1) < reach + 0.5 * w.sum()
+        if near is None or not near.any():
+            missed += 1
+        else:
+            c = (m[near] * w[near][:, None]).sum(axis=0) / w[near].sum()
+            if np.linalg.norm(c - last) > 0.035 * (missed + 1):
+                missed += 1
+            else:
+                last = c
+                missed = 0
+                out.append((j, c, float(w[near].sum())))
+        j += way
+    return out
+
+
+def middle_line(P, D, polys, h, sec=None):
+    """The middle of one strand, laid both ways from where most of it is: [(level, centre, girth)]."""
+    sec = strand_sections(P, D, polys, h) if sec is None else sec
+    if not sec:
+        return []
+    j = max(sec, key=lambda i: sec[i][1].sum())
+    m, w = sec[j]
+    c = (m * w[:, None]).sum(axis=0) / w.sum()
+    here = [(j, c, float(w.sum()))]
+    return follow_sections(sec, j, c, -1)[::-1] + here + follow_sections(sec, j, c, 1)
+
+
 def detect_and_bind(
-    hair, wires_obj, root, cap_len=0.40, h=0.01, min_wire=0.05, cut=True, log=None, cap_rule="transport", root_fix=0.05
+    hair, wires_obj, root, cap_len=0.40, h=0.01, min_wire=0.05, cut=True, log=None, cap_rule="groove", root_fix=0.05
 ):
     """Finds the strands of `hair`, makes one curve per strand in `wires_obj`, cuts the cap along the borders,
     colours the faces and ties every vertex to its wire. Changes the mesh of `hair` (work on a copy)."""
+    from . import groove as GR
     from . import strands as S
 
     R = S.R
@@ -687,7 +843,7 @@ def detect_and_bind(
     D, comp = S.distance_from_root(P, nb, root)
     crown = int(np.argmin(np.linalg.norm(P - root, axis=1)))
     rings, patches, pv = level_graph(P, T, D, h)
-    seg_of_v, segs, st = ring_tree(P, rings, patches, pv, h, cap_len)
+    seg_of_v, segs, st = ring_tree(P, rings, patches, pv, h, cap_len, D=D)
     main_root = {
         i
         for i, s in enumerate(segs)
@@ -712,12 +868,57 @@ def detect_and_bind(
     else:  # every vertex already belongs to a strand: there is no cap
         f = np.full(len(P), np.nan)
         zone = np.zeros(len(P), dtype=bool)
+    by_face = None
+    redrawn = set()  # strands whose line is laid anew
+    touched = set()  # strands that got or lost faces
+    narrowed = {}  # strand: the stretch (distance from the crown) where it lost a strip
+    gained = np.zeros(len(P), dtype=bool)  # vertices a branch got above the point where its tube starts
+    if cap_rule == "groove":
+        lvi = np.empty(len(me.loops), dtype=np.int32)
+        me.loops.foreach_get("vertex_index", lvi)
+        polys = [inv[lvi[p.loop_start : p.loop_start + p.loop_total]] for p in me.polygons]
+        by_face = label_faces(me, owner[inv]).astype(np.int64)
+        soft = np.array([(owner[q] < 0).mean() >= 0.5 for q in polys]) | (by_face < 0)
+        pair, elen, deep, cen_f = GR.face_graph(P, polys)
+        adj = GR.face_ties(pair, elen, deep, cen_f)
+        Df = np.array([D[q].mean() for q in polys])
+        area = np.array([p.area for p in me.polygons])
+        by_face = GR.carry_to_crown(Df, adj, by_face, soft)
+        first = by_face.copy()
+        by_face, _moved = GR.extend_branches(Df, adj, by_face, wires)
+        for k in np.unique(first[_moved]):  # it lost a strip: its middle moved there
+            q = Df[_moved & (first == k)]
+            narrowed[int(k)] = (float(q.min()) - h, float(q.max()) + h)
+        for f_ in np.nonzero(_moved)[0]:
+            gained[polys[f_]] = True
+        by_face, came = GR.split_by_tips(Df, adj, by_face, area)
+        for k in sorted(came):
+            kind = wires[came[k]]["kind"] if came[k] < len(wires) else "branch"
+            while len(wires) <= k:
+                wires.append(dict(segs=[], kind=kind, parent=came[k], centres=np.zeros((0, 3)), rings=[]))
+        st["extended"] = int(_moved.sum())
+        st["split"] = len(came)
+        redrawn = set(came) | set(came.values())
+        touched = {int(x) for x in np.unique(by_face[by_face != first])} | {
+            int(x) for x in np.unique(first[by_face != first])
+        }
     if cap_rule == "wedges":
         labs, G, gidx, _ang = cap_wedges(P, nb, D, zone, owner, crown)
     else:
         labs, G, gidx = cap_transport(nb, D, owner < 0, owner)
     melted = owner < 0
-    zv = np.nonzero(gidx >= 0)[0]
+    if by_face is not None:  # a vertex belongs to the strand most of its faces have
+        vote = {}
+        for q, k in zip(polys, by_face):
+            if k >= 0:
+                for v in q:
+                    if melted[v] or int(k) in touched:
+                        c = vote.setdefault(int(v), {})
+                        c[int(k)] = c.get(int(k), 0) + 1
+        for v, c in vote.items():
+            owner[v] = max(c, key=c.get)
+        cut = False
+    zv = np.nonzero((gidx >= 0) & (owner < 0))[0]
     if len(zv) and labs:
         Gz = G[gidx[zv]].copy()
         la = np.array(labs)
@@ -742,7 +943,7 @@ def detect_and_bind(
         owner[lv] = near[lv]
     # one number per wire that has hair, in a row
     used = sorted(int(x) for x in np.unique(owner) if x >= 0)
-    new = np.full(len(wires) + 1, -1, dtype=np.int64)
+    new = np.full(len(wires) + 1, -1, dtype=np.int64)  # the last entry stands for 'no strand'
     new[used] = np.arange(len(used))
     old_n = len(me.vertices)
     # how much a vertex follows its wire: fully. (It used to be less inside the cap and in sheets; then the
@@ -757,7 +958,19 @@ def detect_and_bind(
         edges_cut = faces_split = 0
         ids = owner[inv]
     ids = np.where(ids >= 0, new[np.maximum(ids, 0)], -9)
-    strand = face_colours(me, ids)
+    if by_face is not None:
+        rest = label_faces(me, ids)
+        strand = np.where(by_face >= 0, new[np.maximum(by_face, 0)], rest).astype(np.int32)
+        strand = np.where(strand >= 0, strand, rest)
+        lvi = np.empty(len(me.loops), dtype=np.int32)
+        me.loops.foreach_get("vertex_index", lvi)
+        fine = np.zeros(len(ids), dtype=bool)
+        total = np.array([p.loop_total for p in me.polygons])
+        fine[lvi[ids[lvi] == np.repeat(strand, total)]] = True
+        ids = np.where(fine, ids, -9)  # a vertex none of whose faces is on its strand takes one of theirs
+    else:
+        strand = None
+    strand = face_colours(me, ids, strand=strand)
     nv = len(me.vertices)
     lvi = np.empty(len(me.loops), dtype=np.int32)
     me.loops.foreach_get("vertex_index", lvi)
@@ -792,34 +1005,39 @@ def detect_and_bind(
     parents = []
     for k in used:
         w = wires[k]
-        cen = w["centres"]
-        lead = 0
-        # the strip this strand got inside a sheet or the cap: the wire starts there, not where the tube starts
-        zs = np.nonzero(melted & (owner == k))[0]
-        if len(zs) >= 3 and len(w["rings"]):
-            d0 = rings[w["rings"][0]]["level"] * h
-            zs = zs[D[zs] < d0]
-            if len(zs) >= 3:
-                bins = np.floor((D[zs] - D[zs].min()) / 0.015).astype(np.int64)
-                pre = []
-                for s in range(int(bins.max()) + 1):
-                    m = bins == s
-                    if m.sum() >= 2:
-                        pre.append(P[zs[m]].mean(axis=0))
-                if pre:
-                    cen = np.vstack([np.array(pre), cen]) if len(cen) else np.array(pre)
-                    lead = len(pre)
+        line = [(int(rings[r]["level"]), rings[r]["centre"], rings[r]["length"]) for r in w["rings"]]
+        above = ((melted | gained) & (owner == k)).any()
+        if k in redrawn or k in narrowed or above:
+            if by_face is None:
+                own = [q for q in T if (owner[q] == k).sum() >= 2]
+            else:
+                own = [polys[i] for i in np.nonzero(by_face == k)[0]]
+            sec = strand_sections(P, D, own, h)
+            if k in redrawn:
+                line = middle_line(P, D, own, h, sec)
+            elif line:
+                if k in narrowed:  # beside the strip it lost, its middle is that of the faces it still has
+                    lo, hi = (int(round(x / h)) for x in narrowed[k])
+                    keep = {j: (c, g) for j, c, g in line}
+                    at = min((j for j in keep if j > hi), default=None)
+                    if at is not None:
+                        keep.update({j: (c, g) for j, c, g in follow_sections(sec, at, keep[at][0], -1, stop=lo)})
+                        line = [(j, *keep[j]) for j in sorted(keep)]
+                # the strip it got inside a sheet, in the cap or beside a thicker strand: the wire starts up there
+                line = follow_sections(sec, line[0][0], line[0][1], -1)[::-1] + line
+        cen = np.array([c for _j, c, _g in line]) if line else np.zeros((0, 3))
         c = smooth_line(cen)
         rad = np.full(len(c), 0.01)
-        if len(w["rings"]):
-            rr = np.array([rings[r]["length"] for r in w["rings"]]) / (2 * np.pi)
-            if lead:
-                rr = np.concatenate([np.full(lead, rr[0]), rr])
+        if line:
+            rr = np.array([g for _j, _c, g in line]) / (2 * np.pi)
             rad = np.interp(np.linspace(0, 1, len(c)), np.linspace(0, 1, len(rr)), rr)
         if len(c) >= 3:
             c, rad = R.simplify(c, rad, tolerance=0.010)[:2]  # few control points: each one is a grip to move
         if len(c) < 2:
-            c = np.vstack([c[:1], c[:1] + (0, 0, -0.01)]) if len(c) else np.array([[0.0, 0.0, 0.0], [0.0, 0.0, -0.01]])
+            q = P[owner == k]  # a crumb without rings: a short line where the crumb is
+            m = c[0] if len(c) else q.mean(axis=0)
+            ax = np.linalg.svd(q - q.mean(axis=0), full_matrices=False)[2][0] * 0.005
+            c = np.array([m - ax, m + ax] if ax[2] <= 0 else [m + ax, m - ax])
             rad = np.full(2, 0.01)
         R.add_spline(wires_obj, c, rad)
         kinds.append(w["kind"])

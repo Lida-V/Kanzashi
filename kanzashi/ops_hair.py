@@ -115,7 +115,7 @@ class KANZASHI_OT_isolate(bpy.types.Operator):
 class KANZASHI_OT_detect(bpy.types.Operator):
     bl_idname = "kanzashi.detect"
     bl_label = "毛束を検出してワイヤーを作る"
-    bl_description = "登録した髪すべてが対象。メッシュを切るので、写しのファイルで行ってください"
+    bl_description = "登録した髪すべてが対象。髪に情報を書き足すので、写しのファイルで行ってください"
     bl_options = {"REGISTER", "UNDO"}
 
     def invoke(self, context, event):

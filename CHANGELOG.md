@@ -1,5 +1,16 @@
 # 変更履歴
 
+## 未公開
+
+- 毛束の境：溶け合った所を、房の間の溝と髪の流れに沿って根元まで分けるようにした（`kanzashi/groove.py`）。境はメッシュの辺の上に置くので、**検出でメッシュを切らなくなった**（頂点・面の数は変わらない）。
+- 前髪の房：先が離れている房、または間に溝がある房を、別々の毛束に分ける。太い毛束の途中から始まる枝は、溝が続いていれば上まで伸ばす。
+- ワイヤー：触れ合っただけの別の房へ乗り移って、折り返すことがあったのを直した。乗り移った所で毛束ごと分ける。
+- ワイヤー：中心線を、頂点の平均ではなく断面の中心から求める（粗いメッシュでギザギザにならない）。塗って作った新しい毛束も同じ。
+- ごく小さい破片のワイヤーが、髪から離れた原点に置かれる不具合を直した。
+- 前の版で検出したファイルは、そのまま続きができる。新しい分け方にするには検出をやり直す（塗り直し・曲げは消える）。
+
+English (unreleased): borders in the melted part now follow the grooves and the flow up to the root and lie on mesh edges, so the detection no longer cuts the mesh; the locks of a fringe and branches beside a thicker strand are told apart by grooves and gaps; wires no longer hop to a neighbour that only touches the strand and turn back; wires run through the middle of the cross-sections instead of the mean of the vertices; the wire of a tiny crumb no longer lies at the world origin. Files detected with an earlier version can be continued as they are.
+
 ## 0.4.2
 
 - 「試作」の文言を外した（パネルの見出しは「Kanzashi（かんざし）」、README・変更履歴・スキル）。動きは 0.4.1 と同じ。

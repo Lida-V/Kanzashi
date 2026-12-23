@@ -23,7 +23,7 @@ This skill says **when and in what order an agent uses it, and where it stops to
 
 - When the head and the hair are still one mesh, split them first. The detection puts every face of the mesh it is given into some strand, so faces of the face or the scalp left in the hair become strands too.
 - Done after the textures were redone, it changes the UV and the texturing has to be done again. When the order is reversed, tell the user in step 0 and decide together.
-- The detection cuts the mesh along the strand borders (the vertex count grows), so do it before rigging and shape keys when you can. It also runs on rigged hair; then move the bones after the detection and check that the hair still follows the body.
+- The detection writes strand data into the hair mesh (its shape and vertex count stay the same), so do it before rigging and shape keys when you can. It also runs on rigged hair; then move the bones after the detection and check that the hair still follows the body.
 
 Do not use it when the hair is already separate strand parts, when it is made of hair cards only, or when Blender is older than 5.3.
 
@@ -215,6 +215,7 @@ The result is a copy of the original file with the hair changed. Whether it repl
 
 - Tested with Blender 5.3 on Windows only.
 - Painting is per face; nothing finer than a face can be painted.
+- Where there is neither a groove nor a gap between two locks, only the flow is left to go by; the border may not be where one sees it.
 - With flat sheet-like bangs, thin faces or shapes that do not unfold well, the detection gets coarse or the UV gets many more islands than strands.
 - The wire of a branch does not follow the wire of its parent.
 - Repaint before bending.
